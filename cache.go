@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -73,27 +74,54 @@ func openFileForEditing(originalPath string) (*cacheEntry, error) {
 // }
 
 func saveOriginal(entry *cacheEntry) error {
-	tmp, err := os.CreateTemp(filepath.Dir(entry.Path), ".resonance-*")
+	if entry == nil {
+		return fmt.Errorf("cache entry is nil")
+	}
+	if entry.Path == "" {
+		return fmt.Errorf("original file path is empty")
+	}
 
+	contents := []byte(entry.Contents)
+	if entry.CachePath != "" {
+		if err := writeFileAtomically(entry.CachePath, contents); err != nil {
+			return fmt.Errorf("updating cache %q: %w", entry.CachePath, err)
+		}
+	}
+	if err := writeFileAtomically(entry.Path, contents); err != nil {
+		return fmt.Errorf("writing original file %q: %w", entry.Path, err)
+	}
+
+	entry.Dirty = false
+	entry.UpdatedAt = time.Now()
+	return nil
+}
+
+func writeFileAtomically(path string, contents []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".resonance-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write([]byte(entry.Contents)); err != nil {
-		tmp.Close()
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	defer tmp.Close()
+
+	mode := os.FileMode(0644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(contents); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), entry.Path); err != nil {
-		return err
-	}
-	entry.Dirty = false
-	entry.UpdatedAt = time.Now()
-	return nil
+	return os.Rename(tmpPath, path)
 }

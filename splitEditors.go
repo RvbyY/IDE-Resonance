@@ -2,14 +2,11 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
@@ -23,11 +20,17 @@ const (
 )
 
 type filesSavedMsg struct {
-	count int
+	files []savedCacheEntry
 }
 
 type saveErrorMsg struct {
-	err error
+	err   error
+	files []savedCacheEntry
+}
+
+type savedCacheEntry struct {
+	index int
+	entry cacheEntry
 }
 
 type fileOpenedMsg struct {
@@ -69,31 +72,20 @@ type keymap = struct {
 	next, prev, add, remove, save, quit, files key.Binding
 }
 
-func saveFilesCmd(filenames []string, contents []string) tea.Cmd {
+func saveFilesCmd(files []savedCacheEntry) tea.Cmd {
 	return func() tea.Msg {
-		if len(filenames) != len(contents) {
-			return saveErrorMsg{
-				err: fmt.Errorf(
-					"expected %d filenames, got %d",
-					len(contents),
-					len(filenames),
-				),
-			}
-		}
-		for i, filename := range filenames {
-			if filename == "" {
+		saved := make([]savedCacheEntry, 0, len(files))
+		for _, file := range files {
+			entry := file.entry
+			if err := saveOriginal(&entry); err != nil {
 				return saveErrorMsg{
-					err: fmt.Errorf("filename for editor %d is empty", i+1),
+					err:   fmt.Errorf("saving %q: %w", entry.Path, err),
+					files: saved,
 				}
 			}
-			path := filepath.Join(".", filename)
-			if err := os.WriteFile(path, []byte(contents[i]), 0644); err != nil {
-				return saveErrorMsg{
-					err: fmt.Errorf("writing %q: %w", path, err),
-				}
-			}
+			saved = append(saved, savedCacheEntry{index: file.index, entry: entry})
 		}
-		return filesSavedMsg{count: len(contents)}
+		return filesSavedMsg{files: saved}
 	}
 }
 
@@ -123,13 +115,6 @@ func newTextarea() textarea.Model {
 	return t
 }
 
-func newFilenameInput() textinput.Model {
-	input := textinput.New()
-	input.Prompt = ""
-	input.Placeholder = "filename.txt"
-	return input
-}
-
 type focusArea int
 
 const (
@@ -145,10 +130,8 @@ type EditorModel struct {
 	inputs         []textarea.Model
 	focus          focusArea
 	editorIndex    int
-	filenames      []textinput.Model
 	storefilenames []string
 	saving         bool
-	saveFocus      int
 	status         string
 	files          []string
 	fileIndex      int
@@ -279,58 +262,34 @@ func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
 
 func (m *EditorModel) beginSave() tea.Cmd {
 	m.saving = true
-	m.saveFocus = 0
-	m.filenames = make([]textinput.Model, len(m.inputs))
-	for i := range m.filenames {
-		m.filenames[i] = newFilenameInput()
-	}
-	return m.filenames[0].Focus()
-}
-
-func (m *EditorModel) updateSave(msg tea.KeyPressMsg) tea.Cmd {
-	if isEscape(msg) {
-		m.saving = false
-		return nil
-	}
-
-	switch msg.String() {
-	case "tab", "down":
-		m.filenames[m.saveFocus].Blur()
-		m.saveFocus = (m.saveFocus + 1) % len(m.filenames)
-		return m.filenames[m.saveFocus].Focus()
-	case "shift+tab", "up":
-		m.filenames[m.saveFocus].Blur()
-		m.saveFocus--
-		if m.saveFocus < 0 {
-			m.saveFocus = len(m.filenames) - 1
-		}
-		return m.filenames[m.saveFocus].Focus()
-	case "enter":
-		names := make([]string, len(m.filenames))
-		for i := range m.filenames {
-			names[i] = m.filenames[i].Value()
-		}
-		m.saving = false
-		return m.SaveFiles(names)
-	}
-
-	var cmd tea.Cmd
-	m.filenames[m.saveFocus], cmd = m.filenames[m.saveFocus].Update(msg)
-	return cmd
+	m.status = "Saving..."
+	return m.saveOpenedFiles()
 }
 
 func (m EditorModel) updateSaving(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		return m, m.updateSave(msg)
 	case filesSavedMsg:
+		m.applySavedFiles(msg.files)
 		m.saving = false
-		m.status = fmt.Sprintf("Saved %d file(s)", msg.count)
+		if len(msg.files) == 0 {
+			m.status = "No changes to save"
+		} else {
+			m.status = fmt.Sprintf("Saved %d file(s)", len(msg.files))
+		}
 	case saveErrorMsg:
+		m.applySavedFiles(msg.files)
 		m.saving = false
 		m.status = msg.err.Error()
 	}
 	return m, nil
+}
+
+func (m *EditorModel) applySavedFiles(files []savedCacheEntry) {
+	for _, file := range files {
+		if file.index >= 0 && file.index < len(m.caches) {
+			m.caches[file.index] = file.entry
+		}
+	}
 }
 
 func (m EditorModel) updatedFiles(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -391,14 +350,7 @@ func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 		&m.keymap.remove: m.KeymapRemove,
 	}
 	switch msg := msg.(type) {
-	case filesSavedMsg:
-		m.status = fmt.Sprintf("Saved %d file(s)", msg.count)
-	case saveErrorMsg:
-		m.status = msg.err.Error()
 	case tea.KeyPressMsg:
-		if m.saving {
-			return m, m.updateSave(msg)
-		}
 		for binding, handler := range events {
 			if key.Matches(msg, *binding) {
 				handler(cmds)
@@ -459,15 +411,6 @@ func (m EditorModel) ViewFilesTab() (string, string) {
 }
 
 func (m EditorModel) View() tea.View {
-	if m.saving {
-		var views []string
-		for i := range m.filenames {
-			views = append(views, fmt.Sprintf("Editor %d: %s", i+1, m.filenames[i].View()))
-		}
-		views = append(views, "", "tab/down: next • enter: save • esc: cancel")
-		return tea.NewView(strings.Join(views, "\n"))
-	}
-
 	help := m.help.ShortHelpView([]key.Binding{
 		m.keymap.next,
 		m.keymap.prev,
@@ -507,13 +450,32 @@ func (m EditorModel) Cursor() *tea.Cursor {
 	return c
 }
 
-func (m EditorModel) SaveFiles(filenames []string) tea.Cmd {
-	contents := make([]string, len(m.inputs))
-
+func (m EditorModel) saveOpenedFiles() tea.Cmd {
+	files := make([]savedCacheEntry, 0, len(m.inputs))
 	for i := range m.inputs {
-		contents[i] = m.inputs[i].Value()
+		if i >= len(m.caches) {
+			return func() tea.Msg {
+				return saveErrorMsg{err: fmt.Errorf("editor %d has no cache entry", i+1)}
+			}
+		}
+		entry := m.caches[i]
+		contents := m.inputs[i].Value()
+		if entry.Path == "" {
+			if contents != "" {
+				return func() tea.Msg {
+					return saveErrorMsg{err: fmt.Errorf("editor %d has no original file to overwrite", i+1)}
+				}
+			}
+			continue
+		}
+		if contents == entry.Contents {
+			continue
+		}
+		entry.Contents = contents
+		entry.Dirty = true
+		files = append(files, savedCacheEntry{index: i, entry: entry})
 	}
-	return saveFilesCmd(filenames, contents)
+	return saveFilesCmd(files)
 }
 
 func openFileCmd(filename string) tea.Cmd {
