@@ -34,7 +34,7 @@ type fileOpenedMsg struct {
 	index    int
 	filename string
 	content  string
-	cache 	 cacheEntry
+	cache    cacheEntry
 }
 
 type fileOpenErrorMsg struct {
@@ -153,7 +153,7 @@ type EditorModel struct {
 	files          []string
 	fileIndex      int
 	showFiles      bool
-	caches 		   []cacheEntry
+	caches         []cacheEntry
 }
 
 func newModel() EditorModel {
@@ -163,7 +163,7 @@ func newModel() EditorModel {
 	}
 
 	m := EditorModel{
-		caches: make([]cacheEntry, initialInputs),
+		caches:         make([]cacheEntry, initialInputs),
 		files:          files,
 		fileIndex:      0,
 		focus:          focusFiles,
@@ -261,6 +261,7 @@ func (m *EditorModel) KeyMapPrev(cmds []tea.Cmd) {
 
 func (m *EditorModel) KeymapAdd(cmds []tea.Cmd) {
 	m.inputs = append(m.inputs, newTextarea())
+	m.caches = append(m.caches, initCache())
 	m.storefilenames = append(m.storefilenames, "")
 }
 
@@ -269,6 +270,7 @@ func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
 		return
 	}
 	m.inputs = m.inputs[:len(m.inputs)-1]
+	m.caches = m.caches[:len(m.caches)-1]
 	m.storefilenames = m.storefilenames[:len(m.storefilenames)-1]
 	if m.editorIndex > len(m.inputs)-1 {
 		m.editorIndex = len(m.inputs) - 1
@@ -352,16 +354,15 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case fileOpenedMsg:
-		m.caches[msg.index] = msg.cache
-		if msg.index >= 0 && msg.index < len(m.inputs) {
-			m.inputs[msg.index].SetValue(msg.content)
-			if msg.index >= len(m.storefilenames) {
-				m.storefilenames = append(m.storefilenames,
-					make([]string, msg.index-len(m.storefilenames)+1)...)
-			}
-			m.storefilenames[msg.index] = msg.filename
-			m.editorIndex = msg.index
+		if msg.index < 0 || msg.index >= len(m.inputs) ||
+			msg.index >= len(m.caches) || msg.index >= len(m.storefilenames) {
+			m.status = fmt.Sprintf("Cannot open %q: editor %d no longer exists", msg.filename, msg.index+1)
+			return m, nil
 		}
+		m.caches[msg.index] = msg.cache
+		m.inputs[msg.index].SetValue(msg.content)
+		m.storefilenames[msg.index] = msg.filename
+		m.editorIndex = msg.index
 	case fileOpenErrorMsg:
 		m.status = msg.err.Error()
 	case tea.WindowSizeMsg:
@@ -531,7 +532,7 @@ func openFileAtCmd(filename string, index int) tea.Cmd {
 			index:    index,
 			filename: filename,
 			content:  entry.Contents,
-			cache: 	  *entry,
+			cache:    *entry,
 		}
 	}
 }

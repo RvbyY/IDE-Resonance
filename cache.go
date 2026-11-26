@@ -1,32 +1,38 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"time"
 )
 
 type cacheEntry struct {
-	ID 			string
-	Path 		string
-	CachePath 	string
-	Contents	string
-	Dirty		bool
-	UpdatedAt 	time.Time
+	ID        string
+	Path      string
+	CachePath string
+	Contents  string
+	Dirty     bool
+	UpdatedAt time.Time
 }
 
 func initCache() cacheEntry {
 	return cacheEntry{
-		ID: "",
-		Path: "",
+		ID:        "",
+		Path:      "",
 		CachePath: "",
-		Contents: "",
-		Dirty: false,
+		Contents:  "",
+		Dirty:     false,
 		UpdatedAt: time.Now(),
 	}
 }
 
 func openFileForEditing(originalPath string) (*cacheEntry, error) {
+	originalPath, err := filepath.Abs(originalPath)
+	if err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(originalPath)
 
 	if err != nil {
@@ -40,15 +46,18 @@ func openFileForEditing(originalPath string) (*cacheEntry, error) {
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return nil, err
 	}
-	cachePath := filepath.Join(cacheDir, "session.txt")
+	hash := sha256.Sum256([]byte(originalPath))
+	id := hex.EncodeToString(hash[:])
+	cachePath := filepath.Join(cacheDir, id+".txt")
 	if err := os.WriteFile(cachePath, data, 0644); err != nil {
 		return nil, err
 	}
 	return &cacheEntry{
-		Path: originalPath,
+		ID:        id,
+		Path:      originalPath,
 		CachePath: cachePath,
-		Contents: string(data),
-		Dirty: false,
+		Contents:  string(data),
+		Dirty:     false,
 		UpdatedAt: time.Now(),
 	}, nil
 }
