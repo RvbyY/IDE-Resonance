@@ -34,6 +34,7 @@ type fileOpenedMsg struct {
 	index    int
 	filename string
 	content  string
+	cache 	 cacheEntry
 }
 
 type fileOpenErrorMsg struct {
@@ -152,6 +153,7 @@ type EditorModel struct {
 	files          []string
 	fileIndex      int
 	showFiles      bool
+	caches 		   []cacheEntry
 }
 
 func newModel() EditorModel {
@@ -161,6 +163,7 @@ func newModel() EditorModel {
 	}
 
 	m := EditorModel{
+		caches: make([]cacheEntry, initialInputs),
 		files:          files,
 		fileIndex:      0,
 		focus:          focusFiles,
@@ -201,6 +204,7 @@ func newModel() EditorModel {
 	}
 	for i := range initialInputs {
 		m.inputs[i] = newTextarea()
+		m.caches[i] = initCache()
 	}
 	m.showFiles = true
 	m.inputs[m.editorIndex].Focus()
@@ -348,6 +352,7 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case fileOpenedMsg:
+		m.caches[msg.index] = msg.cache
 		if msg.index >= 0 && msg.index < len(m.inputs) {
 			m.inputs[msg.index].SetValue(msg.content)
 			if msg.index >= len(m.storefilenames) {
@@ -516,7 +521,7 @@ func openFileCmd(filename string) tea.Cmd {
 
 func openFileAtCmd(filename string, index int) tea.Cmd {
 	return func() tea.Msg {
-		content, err := os.ReadFile(filename)
+		entry, err := openFileForEditing(filename)
 		if err != nil {
 			return fileOpenErrorMsg{
 				err: fmt.Errorf("opening %q: %w", filename, err),
@@ -525,7 +530,8 @@ func openFileAtCmd(filename string, index int) tea.Cmd {
 		return fileOpenedMsg{
 			index:    index,
 			filename: filename,
-			content:  string(content),
+			content:  entry.Contents,
+			cache: 	  *entry,
 		}
 	}
 }
