@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -92,6 +94,7 @@ func (m model) OpenSelectedPreset() (tea.Model, tea.Cmd) {
 	if !ok || len(m.editor.inputs) == 0 {
 		return m, nil
 	}
+	m.editor.applyShortcutPreset(preset.title)
 	m.editor.inputs[0].SetValue(preset.title)
 	if len(m.editor.inputs) > 1 {
 		m.editor.inputs[1].SetValue(preset.description)
@@ -136,6 +139,9 @@ func (m model) IsShowList(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) IsEditorOpen(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(quitEditorMsg); ok {
+		return m.quitEditor()
+	}
 	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && isEscape(keyMsg) {
 		if !m.editor.saving {
 			m.editorOpen = false
@@ -233,6 +239,8 @@ func (m model) View() tea.View {
 
 func main() {
 	p := tea.NewProgram(initialModel())
+	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
+	log.Info().Msg("Hello, ZeroLog!")
 	if _, err := p.Run(); err != nil {
 		fmt.Printf("Oh, there's been an error: %v", err)
 		os.Exit(84)

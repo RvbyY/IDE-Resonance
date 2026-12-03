@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -44,6 +45,8 @@ type fileOpenErrorMsg struct {
 	err error
 }
 
+type quitEditorMsg struct{}
+
 var (
 	cursorColor = lipgloss.Color("212")
 
@@ -69,7 +72,12 @@ var (
 )
 
 type keymap = struct {
-	next, prev, add, remove, save, quit, files key.Binding
+	next, prev, focus, add, remove, save, quit, files key.Binding
+}
+
+type presetShortcut struct {
+	sequence string
+	action   string
 }
 
 func saveFilesCmd(files []savedCacheEntry) tea.Cmd {
@@ -123,20 +131,24 @@ const (
 )
 
 type EditorModel struct {
-	width          int
-	height         int
-	keymap         keymap
-	help           help.Model
-	inputs         []textarea.Model
-	focus          focusArea
-	editorIndex    int
-	storefilenames []string
-	saving         bool
-	status         string
-	files          []string
-	fileIndex      int
-	showFiles      bool
-	caches         []cacheEntry
+	width           int
+	height          int
+	keymap          keymap
+	help            help.Model
+	inputs          []textarea.Model
+	focus           focusArea
+	editorIndex     int
+	storefilenames  []string
+	saving          bool
+	status          string
+	files           []string
+	fileIndex       int
+	showFiles       bool
+	caches          []cacheEntry
+	shortcutPreset  string
+	presetShortcuts []presetShortcut
+	pendingShortcut string
+	pendingKey      *tea.KeyPressMsg
 }
 
 func newModel() EditorModel {
@@ -210,36 +222,168 @@ func (m *EditorModel) KeymapQuit(cmds []tea.Cmd) {
 	}
 }
 
-func (m *EditorModel) KeymapFiles(cmds []tea.Cmd) {
+func (m *EditorModel) KeymapFiles(cmds []tea.Cmd) tea.Cmd {
 	m.showFiles = !m.showFiles
 	m.sizeInputs()
 	if m.showFiles {
 		m.inputs[m.editorIndex].Blur()
 		m.focus = focusFiles
-		return
+		return nil
 	}
 	m.focus = focusEditor
-	m.inputs[m.editorIndex].Focus()
+	return m.inputs[m.editorIndex].Focus()
 }
 
-func (m *EditorModel) KeyMapNext(cmds []tea.Cmd) {
-	m.inputs[m.editorIndex].Blur()
-	m.editorIndex++
-	if m.editorIndex > len(m.inputs)-1 {
-		m.editorIndex = 0
-	}
-	cmd := m.inputs[m.editorIndex].Focus()
-	cmds = append(cmds, cmd)
+func (m *EditorModel) KeyMapNext() tea.Cmd {
+	return m.focusEditorAt((m.editorIndex + 1) % len(m.inputs))
 }
 
-func (m *EditorModel) KeyMapPrev(cmds []tea.Cmd) {
+func (m *EditorModel) KeyMapPrev() tea.Cmd {
+	return m.focusEditorAt((m.editorIndex - 1 + len(m.inputs)) % len(m.inputs))
+}
+
+func (m *EditorModel) focusEditorAt(index int) tea.Cmd {
 	m.inputs[m.editorIndex].Blur()
-	m.editorIndex--
-	if m.editorIndex < 0 {
-		m.editorIndex = len(m.inputs) - 1
+	m.editorIndex = index
+	return m.inputs[m.editorIndex].Focus()
+}
+
+func bindingHelp(shortcut, description string) key.Binding {
+	return key.NewBinding(key.WithHelp(shortcut, description))
+}
+
+func (m *EditorModel) applyShortcutPreset(title string) {
+	m.shortcutPreset = strings.ToLower(title)
+	m.presetShortcuts = nil
+	m.pendingShortcut = ""
+	m.pendingKey = nil
+
+	switch m.shortcutPreset {
+	case "nano":
+		m.presetShortcuts = []presetShortcut{
+			{"alt+left", "prev"},
+			{"alt+right", "next"},
+			{"ctrl+r", "add"},
+			{"ctrl+x", "close"},
+			{"ctrl+s", "save"},
+			{"ctrl+tab", "files"},
+			{"esc", "quit"},
+		}
+		m.keymap.prev = bindingHelp("alt+left", "previous buffer")
+		m.keymap.next = bindingHelp("alt+right", "next buffer")
+		m.keymap.add = bindingHelp("ctrl+r", "add buffer")
+		m.keymap.remove = bindingHelp("ctrl+x", "close buffer")
+		m.keymap.save = bindingHelp("ctrl+s", "save buffer")
+		m.keymap.files = bindingHelp("ctrl+tab", "toggle files")
+		m.keymap.quit = bindingHelp("esc", "back to presets")
+	case "vim":
+		m.presetShortcuts = []presetShortcut{
+			{"ctrl+w h", "prev"},
+			{"ctrl+w l", "next"},
+			{"ctrl+w s", "add"},
+			{"ctrl+w c", "remove"},
+			{": w", "save"},
+			{": q", "close"},
+			{": e", "files"},
+		}
+		m.keymap.prev = bindingHelp("ctrl+w h", "previous editor")
+		m.keymap.next = bindingHelp("ctrl+w l", "next editor")
+		m.keymap.add = bindingHelp("ctrl+w s", "split editor")
+		m.keymap.remove = bindingHelp("ctrl+w c", "close split")
+		m.keymap.save = bindingHelp(":w", "save")
+		m.keymap.quit = bindingHelp(":q", "back to presets")
+		m.keymap.files = bindingHelp(":e", "toggle files")
+	case "emacs":
+		m.presetShortcuts = []presetShortcut{
+			{"ctrl+x O", "prev"},
+			{"ctrl+x shift+o", "prev"},
+			{"ctrl+x o", "next"},
+			{"ctrl+x 2", "add"},
+			{"ctrl+x 0", "remove"},
+			{"ctrl+x ctrl+s", "save"},
+			{"ctrl+x ctrl+c", "quit"},
+			{"ctrl+x ctrl+f", "files"},
+		}
+		m.keymap.prev = bindingHelp("ctrl+x O", "previous editor")
+		m.keymap.next = bindingHelp("ctrl+x o", "next editor")
+		m.keymap.add = bindingHelp("ctrl+x 2", "split editor")
+		m.keymap.remove = bindingHelp("ctrl+x 0", "close split")
+		m.keymap.save = bindingHelp("ctrl+x ctrl+s", "save")
+		m.keymap.quit = bindingHelp("ctrl+x ctrl+c", "back to presets")
+		m.keymap.files = bindingHelp("ctrl+x ctrl+f", "toggle files")
+	case "sublime":
+		m.presetShortcuts = []presetShortcut{
+			{"ctrl+1", "focus:0"},
+			{"ctrl+2", "focus:1"},
+			{"ctrl+3", "focus:2"},
+			{"ctrl+4", "focus:3"},
+			{"ctrl+5", "focus:4"},
+			{"ctrl+6", "focus:5"},
+			{"alt+shift+2", "add"},
+			{"ctrl+w", "close"},
+			{"ctrl+s", "save"},
+			{"ctrl+q", "quit"},
+			{"ctrl+k ctrl+b", "files"},
+		}
+		m.keymap.prev = bindingHelp("ctrl+1", "focus editor")
+		m.keymap.next = bindingHelp("ctrl+2", "focus editor")
+		m.keymap.focus = bindingHelp("ctrl+1..6", "focus editor")
+		m.keymap.add = bindingHelp("alt+shift+2", "split editor")
+		m.keymap.remove = bindingHelp("ctrl+w", "close editor")
+		m.keymap.save = bindingHelp("ctrl+s", "save")
+		m.keymap.quit = bindingHelp("ctrl+q", "back to presets")
+		m.keymap.files = bindingHelp("ctrl+k ctrl+b", "toggle files")
+	case "micro":
+		m.presetShortcuts = []presetShortcut{
+			{"ctrl+w", "next"},
+			{"ctrl+t", "add"},
+			{"ctrl+q", "close"},
+			{"ctrl+s", "save"},
+			{"ctrl+o", "files"},
+			{"esc", "quit"},
+		}
+		m.keymap.prev = bindingHelp("ctrl+w", "switch split")
+		m.keymap.next = bindingHelp("ctrl+w", "switch split")
+		m.keymap.add = bindingHelp("ctrl+t", "new editor")
+		m.keymap.remove = bindingHelp("ctrl+q", "close editor")
+		m.keymap.save = bindingHelp("ctrl+s", "save")
+		m.keymap.quit = bindingHelp("esc", "back to presets")
+		m.keymap.files = bindingHelp("ctrl+o", "toggle files")
+	case "vscode":
+		m.presetShortcuts = []presetShortcut{
+			{"ctrl+k ctrl+left", "prev"},
+			{"ctrl+k ctrl+right", "next"},
+			{"ctrl+\\", "add"},
+			{"ctrl+w", "remove"},
+			{"ctrl+s", "save"},
+			{"alt+f4", "quit"},
+			{"ctrl+shift+e", "files"},
+			{"ctrl+1", "focus:0"},
+			{"ctrl+2", "focus:1"},
+			{"ctrl+3", "focus:2"},
+			{"ctrl+4", "focus:3"},
+			{"ctrl+5", "focus:4"},
+			{"ctrl+6", "focus:5"},
+		}
+		m.keymap.prev = bindingHelp("ctrl+k ctrl+left", "previous editor")
+		m.keymap.next = bindingHelp("ctrl+k ctrl+right", "next editor")
+		m.keymap.add = bindingHelp("ctrl+\\", "split editor")
+		m.keymap.remove = bindingHelp("ctrl+w", "close editor")
+		m.keymap.save = bindingHelp("ctrl+s", "save")
+		m.keymap.quit = bindingHelp("alt+f4", "back to presets")
+		m.keymap.files = bindingHelp("ctrl+shift+e", "toggle files")
+		m.keymap.focus = bindingHelp("ctrl+1..6", "focus editor")
+	default:
+		m.shortcutPreset = ""
+		m.keymap.prev = key.NewBinding(
+			key.WithKeys("ctrl+left"),
+			key.WithHelp("ctrl+left", "previous editor"),
+		)
+		m.keymap.next = key.NewBinding(
+			key.WithKeys("ctrl+right"),
+			key.WithHelp("ctrl+right", "next editor"),
+		)
 	}
-	cmd := m.inputs[m.editorIndex].Focus()
-	cmds = append(cmds, cmd)
 }
 
 func (m *EditorModel) KeymapAdd(cmds []tea.Cmd) {
@@ -257,6 +401,9 @@ func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
 	m.storefilenames = m.storefilenames[:len(m.storefilenames)-1]
 	if m.editorIndex > len(m.inputs)-1 {
 		m.editorIndex = len(m.inputs) - 1
+		if m.focus == focusEditor {
+			m.inputs[m.editorIndex].Focus()
+		}
 	}
 }
 
@@ -293,6 +440,10 @@ func (m *EditorModel) applySavedFiles(files []savedCacheEntry) {
 }
 
 func (m EditorModel) updatedFiles(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if cmds, handled := m.handlePresetShortcut(msg); handled {
+		return m, tea.Batch(cmds...)
+	}
+
 	commands := map[string]func() (tea.Model, tea.Cmd){
 		"up": m.moveFileUp, "down": m.moveFileDown, "enter": m.selectFile,
 	}
@@ -341,19 +492,28 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
-	events := map[*key.Binding]func([]tea.Cmd){
-		&m.keymap.quit:   m.KeymapQuit,
-		&m.keymap.files:  m.KeymapFiles,
+	if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+		presetCmds, handled := m.handlePresetShortcut(keyMsg)
+		cmds = append(cmds, presetCmds...)
+		if handled {
+			return m, tea.Batch(cmds...)
+		}
+	}
+	events := map[*key.Binding]func() tea.Cmd{
+		&m.keymap.quit:   func() tea.Cmd { m.KeymapQuit(nil); return nil },
+		&m.keymap.files:  func() tea.Cmd { return m.KeymapFiles(nil) },
 		&m.keymap.next:   m.KeyMapNext,
 		&m.keymap.prev:   m.KeyMapPrev,
-		&m.keymap.add:    m.KeymapAdd,
-		&m.keymap.remove: m.KeymapRemove,
+		&m.keymap.add:    func() tea.Cmd { m.KeymapAdd(nil); return nil },
+		&m.keymap.remove: func() tea.Cmd { m.KeymapRemove(nil); return nil },
 	}
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		for binding, handler := range events {
 			if key.Matches(msg, *binding) {
-				handler(cmds)
+				if cmd := handler(); cmd != nil {
+					cmds = append(cmds, cmd)
+				}
 				return m, tea.Batch(cmds...)
 			}
 		}
@@ -371,6 +531,98 @@ func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+func (m *EditorModel) handlePresetShortcut(msg tea.KeyPressMsg) ([]tea.Cmd, bool) {
+	if len(m.presetShortcuts) == 0 {
+		return nil, false
+	}
+
+	keyName := msg.String()
+	var cmds []tea.Cmd
+
+	if m.pendingShortcut != "" {
+		pending := m.pendingKey
+		sequence := m.pendingShortcut + " " + keyName
+		m.pendingShortcut = ""
+		m.pendingKey = nil
+
+		if action, found := m.presetAction(sequence); found {
+			actionCmds, handled := m.runPresetAction(action)
+			return append(cmds, actionCmds...), handled
+		}
+
+		if pending != nil {
+			if m.focus == focusEditor {
+				updated, cmd := m.inputs[m.editorIndex].Update(*pending)
+				m.inputs[m.editorIndex] = updated
+				cmds = append(cmds, cmd)
+			}
+		}
+	}
+
+	if action, found := m.presetAction(keyName); found {
+		actionCmds, handled := m.runPresetAction(action)
+		return append(cmds, actionCmds...), handled
+	}
+
+	for _, shortcut := range m.presetShortcuts {
+		if strings.HasPrefix(shortcut.sequence, keyName+" ") {
+			m.pendingShortcut = keyName
+			m.pendingKey = &msg
+			return cmds, true
+		}
+	}
+
+	return cmds, false
+}
+
+func (m *EditorModel) presetAction(sequence string) (string, bool) {
+	for _, shortcut := range m.presetShortcuts {
+		if shortcut.sequence == sequence {
+			return shortcut.action, true
+		}
+	}
+	return "", false
+}
+
+func (m *EditorModel) runPresetAction(action string) ([]tea.Cmd, bool) {
+	switch {
+	case action == "next":
+		return []tea.Cmd{m.focusEditorAt((m.editorIndex + 1) % len(m.inputs))}, true
+	case action == "prev":
+		return []tea.Cmd{m.focusEditorAt((m.editorIndex - 1 + len(m.inputs)) % len(m.inputs))}, true
+	case action == "add":
+		if len(m.inputs) < maxInputs {
+			m.KeymapAdd(nil)
+		}
+	case action == "remove":
+		m.KeymapRemove(nil)
+	case action == "close":
+		if len(m.inputs) > minInputs {
+			m.KeymapRemove(nil)
+		} else {
+			return []tea.Cmd{func() tea.Msg { return quitEditorMsg{} }}, true
+		}
+	case action == "save":
+		return []tea.Cmd{m.beginSave()}, true
+	case action == "quit":
+		return []tea.Cmd{func() tea.Msg { return quitEditorMsg{} }}, true
+	case action == "files":
+		if cmd := m.KeymapFiles(nil); cmd != nil {
+			return []tea.Cmd{cmd}, true
+		}
+	default:
+		if strings.HasPrefix(action, "focus:") {
+			index, err := strconv.Atoi(strings.TrimPrefix(action, "focus:"))
+			if err == nil && index < len(m.inputs) {
+				return []tea.Cmd{m.focusEditorAt(index)}, true
+			}
+		}
+		return nil, false
+	}
+
+	m.updateKeybindings()
+	return nil, true
+}
 func (m *EditorModel) sizeInputs() {
 	editorWidth := max(m.width-filePaneWidth, 0)
 	if !m.showFiles {
@@ -411,7 +663,7 @@ func (m EditorModel) ViewFilesTab() (string, string) {
 }
 
 func (m EditorModel) View() tea.View {
-	help := m.help.ShortHelpView([]key.Binding{
+	bindings := []key.Binding{
 		m.keymap.next,
 		m.keymap.prev,
 		m.keymap.add,
@@ -419,7 +671,11 @@ func (m EditorModel) View() tea.View {
 		m.keymap.save,
 		m.keymap.quit,
 		m.keymap.files,
-	})
+	}
+	if m.shortcutPreset == "sublime" || m.shortcutPreset == "vscode" {
+		bindings = append(bindings, m.keymap.focus)
+	}
+	help := m.help.ShortHelpView(bindings)
 
 	filePane, editorPane := m.ViewFilesTab()
 	editorPane = m.editorTabs() + "\n" + editorPane
