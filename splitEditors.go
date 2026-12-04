@@ -149,6 +149,7 @@ type EditorModel struct {
 	presetShortcuts []presetShortcut
 	pendingShortcut string
 	pendingKey      *tea.KeyPressMsg
+	fileOffset		int
 }
 
 func newModel() EditorModel {
@@ -765,20 +766,28 @@ func (m model) OpenFile(filename string) (tea.Model, tea.Cmd) {
 	)
 }
 
+func (m EditorModel) highlightFile(result *strings.Builder, i int) {
+	filename := m.files[i]
+	cursor := " "
+
+	if i == m.fileIndex {
+		cursor = "> "
+	}
+	if m.focus == focusFiles && i == m.fileIndex {
+		filename = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("212")).
+			Render(filename)
+	}
+	fmt.Fprintf(result, "%s%s\n", cursor, filename)
+}
+
 func (m EditorModel) fileListView() string {
 	var result strings.Builder
+	start := min(m.fileOffset, len(m.files))
+	end := min(start+m.visibleFileRows(), len(m.files))
 
-	for i, filename := range m.files {
-		cursor := " "
-		if i == m.fileIndex {
-			cursor = "> "
-		}
-		if m.focus == focusFiles && i == m.fileIndex {
-			filename = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("212")).
-				Render(filename)
-		}
-		fmt.Fprintf(&result, "%s%s\n", cursor, filename)
+	for i := start; i < end; i++ {
+		m.highlightFile(&result, i)
 	}
 	return result.String()
 }
@@ -786,13 +795,35 @@ func (m EditorModel) fileListView() string {
 func (m EditorModel) moveFileUp() (tea.Model, tea.Cmd) {
 	if m.fileIndex > 0 {
 		m.fileIndex--
+		m.keepFileVisible()
 	}
 	return m, nil
+}
+
+func (m EditorModel) visibleFileRows() int {
+	return max(m.height-helpHeight-2, 1)
+}
+
+func (m *EditorModel) keepFileVisible() {
+	rows := m.visibleFileRows()
+
+	if len(m.files) == 0 {
+		m.fileIndex, m.fileOffset = 0, 0
+		return
+	}
+	m.fileIndex = min(max(m.fileIndex, 0), len(m.files)-1)
+	if m.fileIndex < m.fileOffset {
+		m.fileOffset = m.fileIndex
+	} else if m.fileIndex >= m.fileOffset+rows {
+		m.fileOffset = m.fileIndex - rows + 1
+	}
+	m.fileOffset = min(max(m.fileOffset, 0), max(len(m.files)-rows, 0))
 }
 
 func (m EditorModel) moveFileDown() (tea.Model, tea.Cmd) {
 	if m.fileIndex < len(m.files)-1 {
 		m.fileIndex++
+		m.keepFileVisible()
 	}
 	return m, nil
 }
