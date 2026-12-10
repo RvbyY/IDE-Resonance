@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	initialInputs = 1
-	maxInputs     = 6
-	minInputs     = 1
-	helpHeight    = 5
-	filePaneWidth = 25
+	initialInputs      = 1
+	maxInputs          = 6
+	minInputs          = 1
+	helpHeight         = 5
+	editorChromeHeight = 8
+	filePaneWidth      = 25
 )
 
 type filesSavedMsg struct {
@@ -681,11 +682,15 @@ func (m *EditorModel) sizeInputs() {
 	if !m.showFiles {
 		editorWidth = max(m.width, 0)
 	}
-	editorHeight := max(m.height-helpHeight, 0)
+	editorHeight := m.editorHeight()
 	for i := range m.inputs {
 		m.inputs[i].SetWidth(editorWidth / len(m.inputs))
 		m.inputs[i].SetHeight(editorHeight)
 	}
+}
+
+func (m EditorModel) editorHeight() int {
+	return max(m.height-helpHeight-editorChromeHeight, 0)
 }
 
 func (m *EditorModel) updateKeybindings() {
@@ -708,9 +713,8 @@ func (m EditorModel) ViewFilesTab() (string, string) {
 		Render("EXPLORER")
 	filePane := lipgloss.NewStyle().
 		Width(filePaneWidth).
-		Height(max(m.height-helpHeight, 0)).
+		Height(m.editorHeight()).
 		Padding(1, 2).
-		Background(lipgloss.Color(appPanelHex)).
 		Foreground(lipgloss.Color(appForegroundHex)).
 		Render(lipgloss.JoinVertical(lipgloss.Left, explorerTitle, "", m.fileListView()))
 	editorPane := lipgloss.JoinHorizontal(
@@ -750,7 +754,6 @@ func (m EditorModel) View() tea.View {
 	content = renderCanvas(content, m.width, m.height)
 	v := tea.NewView(content)
 	v.AltScreen = true
-	v.BackgroundColor = lipgloss.Color(appBackgroundHex)
 	return v
 }
 
@@ -775,7 +778,6 @@ func (m EditorModel) statusBar() string {
 		filename, language, input.Line()+1, input.Column()+1, modified)
 	return lipgloss.NewStyle().
 		Width(max(m.width, 0)).
-		Background(lipgloss.Color(appPanelHex)).
 		Foreground(lipgloss.Color("#9da5b4")).
 		Render(text)
 }
@@ -865,7 +867,6 @@ func (m EditorModel) highlightFile(result *strings.Builder, i int) {
 	if m.focus == focusFiles && i == m.fileIndex {
 		filename = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#d7dae0")).
-			Background(lipgloss.Color("#2c313a")).
 			Render(filename)
 	}
 	if cursor == "> " {
@@ -896,7 +897,7 @@ func (m EditorModel) moveFileUp() (tea.Model, tea.Cmd) {
 }
 
 func (m EditorModel) visibleFileRows() int {
-	return max(m.height-helpHeight-2, 1)
+	return max(m.editorHeight()-2, 1)
 }
 
 func (m *EditorModel) keepFileVisible() {

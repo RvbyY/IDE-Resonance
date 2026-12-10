@@ -1,6 +1,7 @@
 package main
 
 import (
+    "strings"
     "sync"
 
     "charm.land/bubbles/v2/key"
@@ -11,7 +12,6 @@ import (
 
 const (
     appBackgroundHex = "#282c34"
-    appPanelHex      = "#21252b"
     appLineHex       = "#2c313c"
     appForegroundHex = "#abb2bf"
     appAccentHex     = "#fcade7"
@@ -26,12 +26,9 @@ type styles struct {
 
 func newStyles(darkBG bool) styles {
     return styles{
-        app: lipgloss.NewStyle().
-            Background(lipgloss.Color(appBackgroundHex)).
-            Padding(1, 2),
+        app: lipgloss.NewStyle().Padding(1, 2),
         title: lipgloss.NewStyle().
             Foreground(lipgloss.Color(appForegroundHex)).
-            Background(lipgloss.Color(appPanelHex)).
             Padding(0, 1),
         statusMessage: lipgloss.NewStyle().
             Foreground(lipgloss.Color(appAccentHex)),
@@ -42,14 +39,21 @@ func renderCanvas(content string, width, height int) string {
     if width <= 0 || height <= 0 {
         return content
     }
-    return lipgloss.Place(
-        width,
-        height,
-        lipgloss.Left,
-        lipgloss.Top,
-        content,
-        lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(lipgloss.Color(appBackgroundHex))),
-    )
+
+    rows := strings.Split(content, "\n")
+    if len(rows) > height {
+        rows = rows[:height]
+    }
+    for i := range rows {
+        padding := max(width-lipgloss.Width(rows[i]), 0)
+        if padding > 0 {
+            rows[i] += strings.Repeat(" ", padding)
+        }
+    }
+    for len(rows) < height {
+        rows = append(rows, strings.Repeat(" ", width))
+    }
+    return strings.Join(rows, "\n")
 }
 
 type item struct {
@@ -186,7 +190,6 @@ func (m listModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m listModel) View() tea.View {
     v := tea.NewView(renderCanvas(m.styles.app.Render(m.list.View()), m.width, m.height))
     v.AltScreen = true
-    v.BackgroundColor = lipgloss.Color(appBackgroundHex)
     return v
 }
 

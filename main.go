@@ -10,8 +10,7 @@ import (
 
 var (
 	keywordStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color(appAccentHex)).
-			Background(lipgloss.Color(appPanelHex))
+			Foreground(lipgloss.Color(appAccentHex))
 	helpStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#5c6370"))
 )
 
@@ -232,7 +231,6 @@ func (m model) ViewNewScreen() tea.View {
 	}
 	v := tea.NewView(renderCanvas(m.DisplayText(s), m.list.width, m.list.height))
 	v.AltScreen = m.altscreen
-	v.BackgroundColor = lipgloss.Color(appBackgroundHex)
 	return v
 }
 

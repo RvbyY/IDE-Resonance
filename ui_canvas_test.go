@@ -15,6 +15,9 @@ func TestCanvasPreservesAdjacentExplorerRows(t *testing.T) {
 	m.sizeInputs()
 
 	content := ansi.Strip(m.View().Content)
+	if !strings.Contains(content, "Ln 1, Col 1") {
+		t.Fatal("canvas clipped the editor status bar")
+	}
 	rows := strings.Split(content, "\n")
 	for i, row := range rows {
 		if strings.TrimSpace(row) != "> one.go" {

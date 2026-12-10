@@ -7,13 +7,22 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-func TestRenderCanvasFillsTerminalSize(t *testing.T) {
-	rendered := renderCanvas("editor", 20, 4)
+func TestRenderCanvasPreservesTerminalBackground(t *testing.T) {
+	styledText := lipgloss.NewStyle().Foreground(lipgloss.Color(goKeywordColor)).Render("editor")
+	rendered := renderCanvas(styledText, 20, 4)
 	if got := lipgloss.Width(rendered); got != 20 {
 		t.Errorf("canvas width = %d, want 20", got)
 	}
 	if got := lipgloss.Height(rendered); got != 4 {
 		t.Errorf("canvas height = %d, want 4", got)
+	}
+	firstRow := strings.Split(rendered, "\n")[0]
+	wantRow := styledText + strings.Repeat(" ", 14)
+	if firstRow != wantRow {
+		t.Error("canvas changed the terminal background after styled content")
+	}
+	if got, want := strings.Split(rendered, "\n")[3], strings.Repeat(" ", 20); got != want {
+		t.Error("canvas changed the terminal background on empty rows")
 	}
 }
 

@@ -26,7 +26,6 @@ func newStylesTab(bgIsDark bool) stylesTab {
     inactive := lipgloss.NewStyle().
         Border(inactiveBorder, true).
         BorderForeground(lipgloss.Color("#181a1f")).
-        Background(lipgloss.Color(appPanelHex)).
         Foreground(lipgloss.Color("#9da5b4")).
         Padding(0, 1)
 
