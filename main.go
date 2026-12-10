@@ -3,16 +3,16 @@ package main
 import (
 	"fmt"
 	"os"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
 var (
-	keywordStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("204")).Background(lipgloss.Color("235"))
-	helpStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	keywordStyle = lipgloss.NewStyle().
+			Foreground(lipgloss.Color(appAccentHex)).
+			Background(lipgloss.Color(appPanelHex))
+	helpStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#5c6370"))
 )
 
 type model struct {
@@ -96,10 +96,16 @@ func (m model) OpenSelectedPreset() (tea.Model, tea.Cmd) {
 	}
 	m.editor.applyShortcutPreset(preset.title)
 	m.editor.focus = focusEditor
+	m.editor.ensureDirtyState()
+	for i := range m.editor.inputs {
+		m.editor.inputs[i].SetHighlighter(nil)
+	}
 	m.editor.inputs[m.editor.editorIndex].Focus()
 	m.editor.inputs[0].SetValue(preset.title)
+	m.editor.dirty[0] = true
 	if len(m.editor.inputs) > 1 {
 		m.editor.inputs[1].SetValue(preset.description)
+		m.editor.dirty[1] = true
 	} else {
 		m.editor.inputs[0].SetValue(preset.title + "\n\n" + preset.description)
 	}
@@ -224,8 +230,9 @@ func (m model) ViewNewScreen() tea.View {
 		v.AltScreen = m.altscreen
 		return v
 	}
-	v := tea.NewView(m.DisplayText(s))
+	v := tea.NewView(renderCanvas(m.DisplayText(s), m.list.width, m.list.height))
 	v.AltScreen = m.altscreen
+	v.BackgroundColor = lipgloss.Color(appBackgroundHex)
 	return v
 }
 
@@ -241,8 +248,6 @@ func (m model) View() tea.View {
 
 func main() {
 	p := tea.NewProgram(initialModel())
-	log.Logger = zerolog.New(os.Stdout).With().Timestamp().Logger()
-	log.Info().Msg("Hello, ZeroLog!")
 	if _, err := p.Run(); err != nil {
 		fmt.Printf("Oh, there's been an error: %v", err)
 		os.Exit(84)

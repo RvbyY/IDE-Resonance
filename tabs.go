@@ -20,19 +20,24 @@ func tabBorderWithBottom(left, middle, right string) lipgloss.Border {
 }
 
 func newStylesTab(bgIsDark bool) stylesTab {
-    lightDark := lipgloss.LightDark(bgIsDark)
-    color := lightDark(lipgloss.Color("#FAD962"), lipgloss.Color("#7D56F4"))
     inactiveBorder := tabBorderWithBottom("┴", "─", "┴")
     activeBorder := tabBorderWithBottom("┘", " ", "└")
 
     inactive := lipgloss.NewStyle().
         Border(inactiveBorder, true).
-        BorderForeground(color).
+        BorderForeground(lipgloss.Color("#181a1f")).
+        Background(lipgloss.Color(appPanelHex)).
+        Foreground(lipgloss.Color("#9da5b4")).
         Padding(0, 1)
 
     return stylesTab{
         inactive: inactive,
-        active:   inactive.Border(activeBorder, true),
+        active: inactive.
+            Border(activeBorder, true).
+            BorderForeground(lipgloss.Color(appAccentHex)).
+            Background(lipgloss.Color(appBackgroundHex)).
+            Foreground(lipgloss.Color("#dcdcdc")).
+            Bold(true),
     }
 }
 

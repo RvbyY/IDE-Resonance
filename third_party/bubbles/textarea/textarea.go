@@ -221,6 +221,16 @@ type StyleState struct {
 	Selection lipgloss.Style
 }
 
+// Highlight describes a foreground color applied to a rune range in a line.
+type Highlight struct {
+	Start      int
+	End        int
+	Foreground string
+}
+
+// Highlighter returns syntax highlights for a logical line.
+type Highlighter func(line []rune) []Highlight
+
 func (s StyleState) computedCursorLine() lipgloss.Style {
 	return s.CursorLine.Inherit(s.Base).Inline(true)
 }
@@ -365,6 +375,7 @@ type Model struct {
 	scrollOffset   int
 	lineVisualRows []int
 	lineVisualTree []int
+	highlighter    Highlighter
 
 	// Last character offset, used to maintain state when the cursor is moved
 	// vertically such that we can maintain the same navigating position.
@@ -523,6 +534,12 @@ func (m *Model) SetValue(s string) {
 	m.InsertString(s)
 	m.recalculateHeight()
 	m.repositionView()
+}
+
+// SetHighlighter sets an optional function that colors ranges of each visible
+// logical line. Pass nil to disable syntax highlighting.
+func (m *Model) SetHighlighter(highlighter Highlighter) {
+	m.highlighter = highlighter
 }
 
 // InsertString inserts a string at the cursor position.
@@ -1537,6 +1554,10 @@ func (m *Model) view() string {
 	for l := startRow; l < len(m.value); l++ {
 		line := m.value[l]
 		wrappedLines := m.memoizedWrap(line, m.width)
+		var highlights []Highlight
+		if m.highlighter != nil {
+			highlights = m.highlighter(line)
+		}
 
 		var style lipgloss.Style
 		if m.row == l {
@@ -1602,22 +1623,22 @@ func (m *Model) view() string {
 			// inline cursor: during a drag the highlight is the meaningful
 			// affordance, and mixing the two would double-style the same cell.
 			if selFrom, selTo, selected := m.selectionSpanFor(l, wrappedBase, len(wrappedLine)); selected {
-				s.WriteString(style.Render(string(wrappedLine[:selFrom])))
+				s.WriteString(renderHighlighted(style, line, wrappedBase, wrappedBase+selFrom, highlights))
 				s.WriteString(styles.computedSelection().Render(string(wrappedLine[selFrom:selTo])))
-				s.WriteString(style.Render(string(wrappedLine[selTo:])))
+				s.WriteString(renderHighlighted(style, line, wrappedBase+selTo, wrappedBase+len(wrappedLine), highlights))
 			} else if m.row == l && lineInfo.RowOffset == wl {
 				column := clamp(lineInfo.ColumnOffset, 0, len(wrappedLine))
-				s.WriteString(style.Render(string(wrappedLine[:column])))
+				s.WriteString(renderHighlighted(style, line, wrappedBase, wrappedBase+column, highlights))
 				if m.col >= len(line) && (lineInfo.CharOffset >= m.width || column == len(wrappedLine)) {
 					m.virtualCursor.SetChar(" ")
 					s.WriteString(m.virtualCursor.View())
 				} else {
 					m.virtualCursor.SetChar(string(wrappedLine[column]))
 					s.WriteString(style.Render(m.virtualCursor.View()))
-					s.WriteString(style.Render(string(wrappedLine[column+1:])))
+					s.WriteString(renderHighlighted(style, line, wrappedBase+column+1, wrappedBase+len(wrappedLine), highlights))
 				}
 			} else {
-				s.WriteString(style.Render(string(wrappedLine)))
+				s.WriteString(renderHighlighted(style, line, wrappedBase, wrappedBase+len(wrappedLine), highlights))
 			}
 			wrappedBase += len(wrappedLine)
 			s.WriteString(style.Render(strings.Repeat(" ", max(0, padding))))
@@ -1643,6 +1664,38 @@ func (m *Model) view() string {
 	}
 
 	return s.String()
+}
+
+func renderHighlighted(style lipgloss.Style, line []rune, start, end int, highlights []Highlight) string {
+	start = clamp(start, 0, len(line))
+	end = clamp(end, start, len(line))
+	if start == end {
+		return ""
+	}
+	if len(highlights) == 0 {
+		return style.Render(string(line[start:end]))
+	}
+
+	var rendered strings.Builder
+	position := start
+	for _, highlight := range highlights {
+		highlightStart := clamp(highlight.Start, start, end)
+		highlightEnd := clamp(highlight.End, highlightStart, end)
+		if highlightEnd <= position {
+			continue
+		}
+		if highlightStart > position {
+			rendered.WriteString(style.Render(string(line[position:highlightStart])))
+			position = highlightStart
+		}
+		highlightStyle := style.Foreground(lipgloss.Color(highlight.Foreground))
+		rendered.WriteString(highlightStyle.Render(string(line[position:highlightEnd])))
+		position = highlightEnd
+	}
+	if position < end {
+		rendered.WriteString(style.Render(string(line[position:end])))
+	}
+	return rendered.String()
 }
 
 // View renders the text area in its current state.

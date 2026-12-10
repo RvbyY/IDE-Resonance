@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -48,27 +49,29 @@ type fileOpenErrorMsg struct {
 type quitEditorMsg struct{}
 
 var (
-	cursorColor = lipgloss.Color("212")
+	cursorColor = lipgloss.Color(appCursorHex)
 
 	cursorLineStyle = lipgloss.NewStyle().
-			Background(lipgloss.Color("57")).
-			Foreground(lipgloss.Color("230"))
+			Background(lipgloss.Color(appLineHex)).
+			Foreground(lipgloss.Color(appForegroundHex))
 
 	placeholderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("238"))
+				Foreground(lipgloss.Color("#5c6370"))
 
 	focusedPlaceholderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("99"))
+				Foreground(lipgloss.Color("#9da5b4"))
 
 	focusedBorderStyle = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("238"))
+				BorderForeground(lipgloss.Color("#464646")).
+				Background(lipgloss.Color(appBackgroundHex))
 
 	blurredBorderStyle = lipgloss.NewStyle().
-				Border(lipgloss.HiddenBorder())
+				Border(lipgloss.HiddenBorder()).
+				Background(lipgloss.Color(appBackgroundHex))
 
 	endOfBufferStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("235"))
+				Foreground(lipgloss.Color("#3b4048"))
 )
 
 type keymap = struct {
@@ -107,6 +110,10 @@ func newTextarea() textarea.Model {
 
 	s := t.Styles()
 	s.Cursor.Color = cursorColor
+	s.Focused.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(appForegroundHex))
+	s.Blurred.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(appForegroundHex))
+	s.Focused.LineNumber = lipgloss.NewStyle().Foreground(lipgloss.Color("#495162"))
+	s.Blurred.LineNumber = lipgloss.NewStyle().Foreground(lipgloss.Color("#495162"))
 	s.Focused.Placeholder = focusedPlaceholderStyle
 	s.Blurred.Placeholder = placeholderStyle
 	s.Focused.CursorLine = cursorLineStyle
@@ -140,6 +147,7 @@ type EditorModel struct {
 	focus           focusArea
 	editorIndex     int
 	storefilenames  []string
+	dirty           []bool
 	saving          bool
 	status          string
 	files           []string
@@ -150,7 +158,7 @@ type EditorModel struct {
 	presetShortcuts []presetShortcut
 	pendingShortcut string
 	pendingKey      *tea.KeyPressMsg
-	fileOffset		int
+	fileOffset      int
 }
 
 func newModel() EditorModel {
@@ -167,6 +175,7 @@ func newModel() EditorModel {
 		editorIndex:    0,
 		inputs:         make([]textarea.Model, initialInputs),
 		storefilenames: []string{""},
+		dirty:          make([]bool, initialInputs),
 		help:           help.New(),
 		keymap: keymap{
 			next: key.NewBinding(
@@ -392,6 +401,7 @@ func (m *EditorModel) KeymapAdd(cmds []tea.Cmd) {
 	m.inputs = append(m.inputs, newTextarea())
 	m.caches = append(m.caches, initCache())
 	m.storefilenames = append(m.storefilenames, "")
+	m.dirty = append(m.dirty, false)
 }
 
 func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
@@ -401,6 +411,9 @@ func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
 	m.inputs = m.inputs[:len(m.inputs)-1]
 	m.caches = m.caches[:len(m.caches)-1]
 	m.storefilenames = m.storefilenames[:len(m.storefilenames)-1]
+	if len(m.dirty) > len(m.inputs) {
+		m.dirty = m.dirty[:len(m.inputs)]
+	}
 	if m.editorIndex > len(m.inputs)-1 {
 		m.editorIndex = len(m.inputs) - 1
 		if m.focus == focusEditor {
@@ -434,10 +447,37 @@ func (m EditorModel) updateSaving(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *EditorModel) applySavedFiles(files []savedCacheEntry) {
+	m.ensureDirtyState()
 	for _, file := range files {
 		if file.index >= 0 && file.index < len(m.caches) {
 			m.caches[file.index] = file.entry
+			m.dirty[file.index] = false
 		}
+	}
+}
+
+func (m *EditorModel) ensureDirtyState() {
+	if len(m.dirty) < len(m.inputs) {
+		m.dirty = append(m.dirty, make([]bool, len(m.inputs)-len(m.dirty))...)
+	}
+}
+
+func isTextMutation(msg tea.Msg, input textarea.Model) bool {
+	switch msg := msg.(type) {
+	case tea.PasteMsg:
+		return msg.Content != ""
+	case tea.KeyPressMsg:
+		return msg.Text != "" ||
+			key.Matches(msg, input.KeyMap.InsertNewline) ||
+			key.Matches(msg, input.KeyMap.DeleteCharacterBackward) ||
+			key.Matches(msg, input.KeyMap.DeleteCharacterForward) ||
+			key.Matches(msg, input.KeyMap.DeleteAfterCursor) ||
+			key.Matches(msg, input.KeyMap.DeleteBeforeCursor) ||
+			key.Matches(msg, input.KeyMap.DeleteWordBackward) ||
+			key.Matches(msg, input.KeyMap.DeleteWordForward) ||
+			key.Matches(msg, input.KeyMap.Paste)
+	default:
+		return false
 	}
 }
 
@@ -473,7 +513,13 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.caches[msg.index] = msg.cache
 		m.inputs[msg.index].SetValue(msg.content)
+		m.inputs[msg.index].SetHighlighter(nil)
+		if strings.EqualFold(filepath.Ext(msg.filename), ".go") {
+			m.inputs[msg.index].SetHighlighter(goHighlighter)
+		}
 		m.storefilenames[msg.index] = msg.filename
+		m.ensureDirtyState()
+		m.dirty[msg.index] = false
 		m.editorIndex = msg.index
 	case fileOpenErrorMsg:
 		m.status = msg.err.Error()
@@ -528,6 +574,10 @@ func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 	for i := range m.inputs {
 		newModel, cmd := m.inputs[i].Update(msg)
 		m.inputs[i] = newModel
+		if m.focus == focusEditor && i == m.editorIndex && isTextMutation(msg, m.inputs[i]) {
+			m.ensureDirtyState()
+			m.dirty[i] = true
+		}
 		cmds = append(cmds, cmd)
 	}
 	return m, tea.Batch(cmds...)
@@ -652,11 +702,17 @@ func (m EditorModel) inputViews() []string {
 }
 
 func (m EditorModel) ViewFilesTab() (string, string) {
+	explorerTitle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color(appAccentHex)).
+		Bold(true).
+		Render("EXPLORER")
 	filePane := lipgloss.NewStyle().
 		Width(filePaneWidth).
 		Height(max(m.height-helpHeight, 0)).
 		Padding(1, 2).
-		Render(m.fileListView())
+		Background(lipgloss.Color(appPanelHex)).
+		Foreground(lipgloss.Color(appForegroundHex)).
+		Render(lipgloss.JoinVertical(lipgloss.Left, explorerTitle, "", m.fileListView()))
 	editorPane := lipgloss.JoinHorizontal(
 		lipgloss.Top,
 		m.inputViews()...,
@@ -690,9 +746,38 @@ func (m EditorModel) View() tea.View {
 	if m.status != "" {
 		content += "\n" + m.status
 	}
+	content += "\n" + m.statusBar()
+	content = renderCanvas(content, m.width, m.height)
 	v := tea.NewView(content)
 	v.AltScreen = true
+	v.BackgroundColor = lipgloss.Color(appBackgroundHex)
 	return v
+}
+
+func (m EditorModel) statusBar() string {
+	if len(m.inputs) == 0 || m.editorIndex < 0 || m.editorIndex >= len(m.inputs) {
+		return ""
+	}
+
+	input := m.inputs[m.editorIndex]
+	filename := m.editorTabTitle(m.editorIndex)
+	language := "TEXT"
+	if strings.EqualFold(filepath.Ext(filename), ".go") {
+		language = "GO"
+	}
+	dirty := m.editorIndex < len(m.dirty) && m.dirty[m.editorIndex]
+	modified := ""
+	if dirty {
+		modified = "  MODIFIED"
+	}
+
+	text := fmt.Sprintf(" %s  |  %s  |  Ln %d, Col %d%s",
+		filename, language, input.Line()+1, input.Column()+1, modified)
+	return lipgloss.NewStyle().
+		Width(max(m.width, 0)).
+		Background(lipgloss.Color(appPanelHex)).
+		Foreground(lipgloss.Color("#9da5b4")).
+		Render(text)
 }
 
 func (m EditorModel) Cursor() *tea.Cursor {
@@ -779,8 +864,14 @@ func (m EditorModel) highlightFile(result *strings.Builder, i int) {
 	}
 	if m.focus == focusFiles && i == m.fileIndex {
 		filename = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("212")).
+			Foreground(lipgloss.Color("#d7dae0")).
+			Background(lipgloss.Color("#2c313a")).
 			Render(filename)
+	}
+	if cursor == "> " {
+		cursor = lipgloss.NewStyle().
+			Foreground(lipgloss.Color(appAccentHex)).
+			Render(cursor)
 	}
 	fmt.Fprintf(result, "%s%s\n", cursor, filename)
 }

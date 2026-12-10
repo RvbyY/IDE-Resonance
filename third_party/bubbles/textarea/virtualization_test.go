@@ -32,6 +32,26 @@ func TestViewRendersOnlyVisibleRows(t *testing.T) {
 	}
 }
 
+func TestHighlighterRunsOnlyForVisibleLogicalLines(t *testing.T) {
+	m := New()
+	m.ShowLineNumbers = false
+	m.SetWidth(40)
+	m.SetHeight(5)
+	m.SetValue(strings.Repeat("line\n", 1000))
+	m.MoveToBegin()
+
+	highlighted := 0
+	m.SetHighlighter(func(line []rune) []Highlight {
+		highlighted++
+		return nil
+	})
+	m.View()
+
+	if highlighted != m.Height() {
+		t.Fatalf("highlighter processed %d lines, want only %d visible lines", highlighted, m.Height())
+	}
+}
+
 func TestUpdateRendersOnlyVisibleRows(t *testing.T) {
 	m := New()
 	m.ShowLineNumbers = false
