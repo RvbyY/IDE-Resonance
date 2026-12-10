@@ -27,3 +27,5 @@ require (
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
+
+replace charm.land/bubbles/v2 => ./third_party/bubbles
