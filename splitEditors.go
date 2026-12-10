@@ -99,6 +99,7 @@ func saveFilesCmd(files []savedCacheEntry) tea.Cmd {
 
 func newTextarea() textarea.Model {
 	t := textarea.New()
+	t.MaxHeight = 0
 	t.Prompt = ""
 	t.Placeholder = "Type something"
 	t.ShowLineNumbers = true
@@ -624,6 +625,7 @@ func (m *EditorModel) runPresetAction(action string) ([]tea.Cmd, bool) {
 	m.updateKeybindings()
 	return nil, true
 }
+
 func (m *EditorModel) sizeInputs() {
 	editorWidth := max(m.width-filePaneWidth, 0)
 	if !m.showFiles {
@@ -759,6 +761,8 @@ func openFileAtCmd(filename string, index int) tea.Cmd {
 func (m model) OpenFile(filename string) (tea.Model, tea.Cmd) {
 	m.showList = false
 	m.editorOpen = true
+	m.editor.focus = focusEditor
+	m.editor.inputs[m.editor.editorIndex].Focus()
 
 	return m, tea.Batch(
 		m.editor.Init(),

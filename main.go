@@ -95,6 +95,8 @@ func (m model) OpenSelectedPreset() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.editor.applyShortcutPreset(preset.title)
+	m.editor.focus = focusEditor
+	m.editor.inputs[m.editor.editorIndex].Focus()
 	m.editor.inputs[0].SetValue(preset.title)
 	if len(m.editor.inputs) > 1 {
 		m.editor.inputs[1].SetValue(preset.description)
