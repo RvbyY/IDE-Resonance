@@ -24,7 +24,7 @@ type styles struct {
     statusMessage lipgloss.Style
 }
 
-func newStyles(darkBG bool) styles {
+func newStyles() styles {
     return styles{
         app: lipgloss.NewStyle().Padding(1, 2),
         title: lipgloss.NewStyle().
@@ -124,7 +124,7 @@ func (m *listModel) updateListProperties() {
     h, v := m.styles.app.GetFrameSize()
 
     m.list.SetSize(m.width-h, m.height-v)
-    m.styles = newStyles(m.darkBG)
+    m.styles = newStyles()
     m.list.Styles.Title = m.styles.title
 }
 
@@ -195,7 +195,7 @@ func (m listModel) View() tea.View {
 
 func initialListModel() listModel {
     m := listModel{}
-    m.styles = newStyles(false)
+    m.styles = newStyles()
     delegateKeys := newDelegateKeyMap()
     listKeys := newListKeyMap()
     var itemGenerator randomItemGenerator

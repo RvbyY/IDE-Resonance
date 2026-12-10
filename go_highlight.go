@@ -41,91 +41,137 @@ var goConstants = map[string]struct{}{
 
 func goHighlighter(line []rune) []textarea.Highlight {
 	highlights := make([]textarea.Highlight, 0)
-	firstIdentifier := -1
-	previousWord := ""
+	state := goHighlightState{firstIdentifier: -1}
 
 	for i := 0; i < len(line); {
 		switch {
-		case line[i] == '/' && i+1 < len(line) && line[i+1] == '/':
-			highlights = append(highlights, textarea.Highlight{Start: i, End: len(line), Foreground: goCommentColor})
-			return highlights
-		case line[i] == '/' && i+1 < len(line) && line[i+1] == '*':
-			end := i + 2
-			for end+1 < len(line) && !(line[end] == '*' && line[end+1] == '/') {
-				end++
+		case isGoCommentStart(line, i):
+			end, lineComment := scanGoComment(line, i)
+			highlights = append(highlights, goHighlight(i, end, goCommentColor))
+			if lineComment {
+				return highlights
 			}
-			if end+1 < len(line) {
-				end += 2
-			} else {
-				end = len(line)
-			}
-			highlights = append(highlights, textarea.Highlight{Start: i, End: end, Foreground: goCommentColor})
 			i = end
-		case line[i] == '"' || line[i] == '\'' || line[i] == '`':
-			start, quote := i, line[i]
-			i++
-			for i < len(line) {
-				if quote != '`' && line[i] == '\\' {
-					i = min(i+2, len(line))
-					continue
-				}
-				if line[i] == quote {
-					i++
-					break
-				}
-				i++
-			}
-			highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goStringColor})
-		case unicode.IsLetter(line[i]) || line[i] == '_':
+		case isGoQuote(line[i]):
+			end := scanGoString(line, i)
+			highlights = append(highlights, goHighlight(i, end, goStringColor))
+			i = end
+		case isGoIdentifierStart(line[i]):
 			start := i
-			i++
-			for i < len(line) && (unicode.IsLetter(line[i]) || unicode.IsDigit(line[i]) || line[i] == '_') {
-				i++
-			}
+			i = scanGoIdentifier(line, i)
 			word := string(line[start:i])
-			switch {
-			case isGoKeyword(word):
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goKeywordColor})
-			case isGoConstant(word) || previousWord == "const":
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goConstantColor})
-			case previousWord == "var":
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goVariableColor})
-			case isGoBuiltinType(word) || previousWord == "type":
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goTypeColor})
-			case isGoPackageName(previousWord):
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goStructureColor})
-			case nextNonSpace(line, i) == '(':
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goFunctionColor})
-			case unicode.IsUpper([]rune(word)[0]) || isGoStructField(line, start, i, firstIdentifier):
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goStructureColor})
-			case isShortVariableDeclaration(line, i):
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goVariableColor})
-			case nextNonSpace(line, i) == ':':
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goStructureColor})
-			default:
-				highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goVariableColor})
+			color := goIdentifierColor(line, start, i, word, state)
+			highlights = append(highlights, goHighlight(start, i, color))
+			if state.firstIdentifier < 0 {
+				state.firstIdentifier = start
 			}
-			if firstIdentifier < 0 {
-				firstIdentifier = start
-			}
-			previousWord = word
+			state.previousWord = word
 		case unicode.IsDigit(line[i]):
 			start := i
-			i++
-			for i < len(line) && (unicode.IsLetter(line[i]) || unicode.IsDigit(line[i]) || strings.ContainsRune("._", line[i])) {
-				i++
-			}
-			highlights = append(highlights, textarea.Highlight{Start: start, End: i, Foreground: goNumberColor})
-			previousWord = ""
+			i = scanGoNumber(line, i)
+			highlights = append(highlights, goHighlight(start, i, goNumberColor))
+			state.previousWord = ""
 		default:
 			if !unicode.IsSpace(line[i]) {
-				previousWord = ""
+				state.previousWord = ""
 			}
 			i++
 		}
 	}
 
 	return highlights
+}
+
+type goHighlightState struct {
+	firstIdentifier int
+	previousWord    string
+}
+
+func goIdentifierColor(line []rune, start, end int, word string, state goHighlightState) string {
+	switch {
+	case isGoKeyword(word):
+		return goKeywordColor
+	case isGoConstant(word) || state.previousWord == "const":
+		return goConstantColor
+	case state.previousWord == "var":
+		return goVariableColor
+	case isGoBuiltinType(word) || state.previousWord == "type":
+		return goTypeColor
+	case isGoPackageName(state.previousWord):
+		return goStructureColor
+	case nextNonSpace(line, end) == '(':
+		return goFunctionColor
+	case unicode.IsUpper(line[start]) || isGoStructField(line, start, end, state.firstIdentifier):
+		return goStructureColor
+	case isShortVariableDeclaration(line, end):
+		return goVariableColor
+	case nextNonSpace(line, end) == ':':
+		return goStructureColor
+	default:
+		return goVariableColor
+	}
+}
+
+func isGoCommentStart(line []rune, start int) bool {
+	return line[start] == '/' && start+1 < len(line) &&
+		(line[start+1] == '/' || line[start+1] == '*')
+}
+
+func scanGoComment(line []rune, start int) (int, bool) {
+	if line[start+1] == '/' {
+		return len(line), true
+	}
+
+	end := start + 2
+	for end+1 < len(line) && !(line[end] == '*' && line[end+1] == '/') {
+		end++
+	}
+	if end+1 < len(line) {
+		return end + 2, false
+	}
+	return len(line), false
+}
+
+func isGoQuote(char rune) bool {
+	return char == '"' || char == '\'' || char == '`'
+}
+
+func scanGoString(line []rune, start int) int {
+	quote := line[start]
+	for i := start + 1; i < len(line); i++ {
+		if quote != '`' && line[i] == '\\' {
+			i = min(i+1, len(line)-1)
+			continue
+		}
+		if line[i] == quote {
+			return i + 1
+		}
+	}
+	return len(line)
+}
+
+func isGoIdentifierStart(char rune) bool {
+	return unicode.IsLetter(char) || char == '_'
+}
+
+func scanGoIdentifier(line []rune, start int) int {
+	i := start + 1
+	for i < len(line) && (unicode.IsLetter(line[i]) || unicode.IsDigit(line[i]) || line[i] == '_') {
+		i++
+	}
+	return i
+}
+
+func scanGoNumber(line []rune, start int) int {
+	i := start + 1
+	for i < len(line) && (unicode.IsLetter(line[i]) || unicode.IsDigit(line[i]) || strings.ContainsRune("._", line[i])) {
+		i++
+	}
+	return i
+}
+
+func goHighlight(start, end int, color string) textarea.Highlight {
+	return textarea.Highlight{Start: start, End: end, Foreground: color}
 }
 
 func isGoKeyword(word string) bool {

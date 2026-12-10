@@ -50,7 +50,7 @@ type fileOpenErrorMsg struct {
 type quitEditorMsg struct{}
 
 var (
-	cursorColor = lipgloss.Color(appCursorHex)
+	cursorColor = lipgloss.Color(appAccentHex)
 
 	cursorLineStyle = lipgloss.NewStyle().
 			Background(lipgloss.Color(appLineHex)).
@@ -76,7 +76,7 @@ var (
 )
 
 type keymap = struct {
-	next, prev, focus, add, remove, save, quit, files key.Binding
+	next, prev, focus, add, remove, save, quit, files, undo, redo, copy, cut, paste key.Binding
 }
 
 type presetShortcut struct {
@@ -145,6 +145,7 @@ type EditorModel struct {
 	keymap          keymap
 	help            help.Model
 	inputs          []textarea.Model
+	histories       []editorHistory
 	focus           focusArea
 	editorIndex     int
 	storefilenames  []string
@@ -175,6 +176,7 @@ func newModel() EditorModel {
 		focus:          focusFiles,
 		editorIndex:    0,
 		inputs:         make([]textarea.Model, initialInputs),
+		histories:      make([]editorHistory, initialInputs),
 		storefilenames: []string{""},
 		dirty:          make([]bool, initialInputs),
 		help:           help.New(),
@@ -206,6 +208,26 @@ func newModel() EditorModel {
 			files: key.NewBinding(
 				key.WithKeys("ctrl+tab", "ctrl+o"),
 				key.WithHelp("ctrl+o", "toggle files"),
+			),
+			undo: key.NewBinding(
+				key.WithKeys("ctrl+z"),
+				key.WithHelp("ctrl+z", "undo"),
+			),
+			redo: key.NewBinding(
+				key.WithKeys("ctrl+y"),
+				key.WithHelp("ctrl+y", "redo"),
+			),
+			copy: key.NewBinding(
+				key.WithKeys("ctrl+c"),
+				key.WithHelp("ctrl+c", "copy"),
+			),
+			cut: key.NewBinding(
+				key.WithKeys("ctrl+x"),
+				key.WithHelp("ctrl+x", "cut"),
+			),
+			paste: key.NewBinding(
+				key.WithKeys("ctrl+v"),
+				key.WithHelp("ctrl+v", "paste"),
 			),
 		},
 	}
@@ -269,9 +291,13 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 	m.presetShortcuts = nil
 	m.pendingShortcut = ""
 	m.pendingKey = nil
+	undoShortcut, redoShortcut := "ctrl+z", "ctrl+y"
+	copyShortcut, cutShortcut, pasteShortcut := "ctrl+c", "ctrl+x", "ctrl+v"
 
 	switch m.shortcutPreset {
 	case "nano":
+		undoShortcut, redoShortcut = "alt+u", "alt+e"
+		copyShortcut, cutShortcut, pasteShortcut = "alt+6", "ctrl+k", "ctrl+u"
 		m.presetShortcuts = []presetShortcut{
 			{"alt+left", "prev"},
 			{"alt+right", "next"},
@@ -289,6 +315,8 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.files = bindingHelp("ctrl+tab", "toggle files")
 		m.keymap.quit = bindingHelp("esc", "back to presets")
 	case "vim":
+		undoShortcut, redoShortcut = "ctrl+z", "ctrl+r"
+		copyShortcut, cutShortcut, pasteShortcut = "ctrl+c", "ctrl+shift+x", "ctrl+shift+v"
 		m.presetShortcuts = []presetShortcut{
 			{"ctrl+w h", "prev"},
 			{"ctrl+w l", "next"},
@@ -306,6 +334,8 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.quit = bindingHelp(":q", "back to presets")
 		m.keymap.files = bindingHelp(":e", "toggle files")
 	case "emacs":
+		undoShortcut, redoShortcut = "ctrl+/", "ctrl+shift+z"
+		copyShortcut, cutShortcut, pasteShortcut = "alt+w", "ctrl+w", "ctrl+y"
 		m.presetShortcuts = []presetShortcut{
 			{"ctrl+x O", "prev"},
 			{"ctrl+x shift+o", "prev"},
@@ -324,6 +354,8 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.quit = bindingHelp("ctrl+x ctrl+c", "back to presets")
 		m.keymap.files = bindingHelp("ctrl+x ctrl+f", "toggle files")
 	case "sublime":
+		undoShortcut, redoShortcut = "ctrl+z", "ctrl+y"
+		copyShortcut, cutShortcut, pasteShortcut = "ctrl+c", "ctrl+x", "ctrl+v"
 		m.presetShortcuts = []presetShortcut{
 			{"ctrl+1", "focus:0"},
 			{"ctrl+2", "focus:1"},
@@ -346,6 +378,8 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.quit = bindingHelp("ctrl+q", "back to presets")
 		m.keymap.files = bindingHelp("ctrl+k ctrl+b", "toggle files")
 	case "micro":
+		undoShortcut, redoShortcut = "ctrl+z", "ctrl+y"
+		copyShortcut, cutShortcut, pasteShortcut = "ctrl+c", "ctrl+x", "ctrl+v"
 		m.presetShortcuts = []presetShortcut{
 			{"ctrl+w", "next"},
 			{"ctrl+t", "add"},
@@ -362,6 +396,8 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.quit = bindingHelp("esc", "back to presets")
 		m.keymap.files = bindingHelp("ctrl+o", "toggle files")
 	case "vscode":
+		undoShortcut, redoShortcut = "ctrl+z", "ctrl+shift+z"
+		copyShortcut, cutShortcut, pasteShortcut = "ctrl+c", "ctrl+x", "ctrl+v"
 		m.presetShortcuts = []presetShortcut{
 			{"ctrl+k ctrl+left", "prev"},
 			{"ctrl+k ctrl+right", "next"},
@@ -385,6 +421,7 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 		m.keymap.quit = bindingHelp("alt+f4", "back to presets")
 		m.keymap.files = bindingHelp("ctrl+shift+e", "toggle files")
 		m.keymap.focus = bindingHelp("ctrl+1..6", "focus editor")
+		m.presetShortcuts = append(m.presetShortcuts, presetShortcut{"ctrl+y", "redo"})
 	default:
 		m.shortcutPreset = ""
 		m.keymap.prev = key.NewBinding(
@@ -396,10 +433,56 @@ func (m *EditorModel) applyShortcutPreset(title string) {
 			key.WithHelp("ctrl+right", "next editor"),
 		)
 	}
+
+	m.keymap.undo = key.NewBinding(
+		key.WithKeys(undoShortcut),
+		key.WithHelp(undoShortcut, "undo"),
+	)
+	m.keymap.redo = key.NewBinding(
+		key.WithKeys(redoShortcut),
+		key.WithHelp(redoShortcut, "redo"),
+	)
+	if m.shortcutPreset != "" {
+		addShortcut := ""
+		for _, shortcut := range m.presetShortcuts {
+			if shortcut.action == "add" {
+				addShortcut = shortcut.sequence
+				break
+			}
+		}
+		if addShortcut != "ctrl+n" {
+			m.presetShortcuts = append(m.presetShortcuts, presetShortcut{"ctrl+n", "add"})
+			m.keymap.add = bindingHelp("ctrl+n / "+addShortcut, "add editor")
+		}
+		m.presetShortcuts = append(m.presetShortcuts,
+			presetShortcut{undoShortcut, "undo"},
+			presetShortcut{redoShortcut, "redo"},
+			presetShortcut{copyShortcut, "copy"},
+			presetShortcut{cutShortcut, "cut"},
+			presetShortcut{pasteShortcut, "paste"},
+		)
+		m.keymap.copy = bindingHelp(copyShortcut, "copy")
+		m.keymap.cut = bindingHelp(cutShortcut, "cut")
+		m.keymap.paste = bindingHelp(pasteShortcut, "paste")
+	} else {
+		m.keymap.copy = key.NewBinding(
+			key.WithKeys(copyShortcut),
+			key.WithHelp(copyShortcut, "copy"),
+		)
+		m.keymap.cut = key.NewBinding(
+			key.WithKeys(cutShortcut),
+			key.WithHelp(cutShortcut, "cut"),
+		)
+		m.keymap.paste = key.NewBinding(
+			key.WithKeys(pasteShortcut),
+			key.WithHelp(pasteShortcut, "paste"),
+		)
+	}
 }
 
 func (m *EditorModel) KeymapAdd(cmds []tea.Cmd) {
 	m.inputs = append(m.inputs, newTextarea())
+	m.histories = append(m.histories, editorHistory{})
 	m.caches = append(m.caches, initCache())
 	m.storefilenames = append(m.storefilenames, "")
 	m.dirty = append(m.dirty, false)
@@ -410,6 +493,7 @@ func (m *EditorModel) KeymapRemove(cmds []tea.Cmd) {
 		return
 	}
 	m.inputs = m.inputs[:len(m.inputs)-1]
+	m.histories = m.histories[:len(m.histories)-1]
 	m.caches = m.caches[:len(m.caches)-1]
 	m.storefilenames = m.storefilenames[:len(m.storefilenames)-1]
 	if len(m.dirty) > len(m.inputs) {
@@ -494,6 +578,11 @@ func (m EditorModel) updatedFiles(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if command, ok := commands[msg.String()]; ok {
 		return command()
 	}
+	if key.Matches(msg, m.keymap.add) {
+		m.KeymapAdd(nil)
+		m.updateKeybindings()
+		return m, nil
+	}
 	if key.Matches(msg, m.keymap.files) {
 		return m.fileListToEditor()
 	}
@@ -501,6 +590,13 @@ func (m EditorModel) updatedFiles(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if clipboardMsg, ok := msg.(clipboardResultMsg); ok {
+		if m.saving {
+			m.status = fmt.Sprintf("%s cancelled while saving", clipboardMsg.action)
+			return m, nil
+		}
+		return m.handleClipboardResult(clipboardMsg)
+	}
 	if m.saving {
 		return m.updateSaving(msg)
 	}
@@ -514,6 +610,7 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.caches[msg.index] = msg.cache
 		m.inputs[msg.index].SetValue(msg.content)
+		m.clearHistory(msg.index)
 		m.inputs[msg.index].SetHighlighter(nil)
 		if strings.EqualFold(filepath.Ext(msg.filename), ".go") {
 			m.inputs[msg.index].SetHighlighter(goHighlighter)
@@ -542,10 +639,19 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	if keyMsg, ok := msg.(tea.KeyPressMsg); ok {
+		if !isTextMutation(keyMsg, m.inputs[m.editorIndex]) {
+			m.endHistoryGroup(m.editorIndex)
+		}
 		presetCmds, handled := m.handlePresetShortcut(keyMsg)
 		cmds = append(cmds, presetCmds...)
 		if handled {
+			m.endHistoryGroup(m.editorIndex)
 			return m, tea.Batch(cmds...)
+		}
+		if m.shortcutPreset == "" &&
+			key.Matches(keyMsg, m.keymap.copy) &&
+			m.inputs[m.editorIndex].HasSelection() {
+			return m, m.copySelection()
 		}
 	}
 	events := map[*key.Binding]func() tea.Cmd{
@@ -555,6 +661,10 @@ func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 		&m.keymap.prev:   m.KeyMapPrev,
 		&m.keymap.add:    func() tea.Cmd { m.KeymapAdd(nil); return nil },
 		&m.keymap.remove: func() tea.Cmd { m.KeymapRemove(nil); return nil },
+		&m.keymap.undo:   func() tea.Cmd { m.undoEditor(); return nil },
+		&m.keymap.redo:   func() tea.Cmd { m.redoEditor(); return nil },
+		&m.keymap.cut:    m.cutSelection,
+		&m.keymap.paste:  m.pasteFromClipboard,
 	}
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -573,15 +683,38 @@ func (m EditorModel) updatedEditor(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.updateKeybindings()
 	m.sizeInputs()
 	for i := range m.inputs {
-		newModel, cmd := m.inputs[i].Update(msg)
-		m.inputs[i] = newModel
-		if m.focus == focusEditor && i == m.editorIndex && isTextMutation(msg, m.inputs[i]) {
-			m.ensureDirtyState()
-			m.dirty[i] = true
-		}
-		cmds = append(cmds, cmd)
+		trackHistory := m.focus == focusEditor && i == m.editorIndex
+		cmds = append(cmds, m.updateEditorInput(i, msg, trackHistory))
 	}
 	return m, tea.Batch(cmds...)
+}
+
+func (m *EditorModel) updateEditorInput(index int, msg tea.Msg, trackHistory bool) tea.Cmd {
+	input := m.inputs[index]
+	isMutation := trackHistory && isTextMutation(msg, input)
+	startsGroup := isMutation && index < len(m.histories) && !m.histories[index].grouped
+	var before editorSnapshot
+	if startsGroup {
+		before = snapshotEditor(input)
+	}
+
+	updated, cmd := input.Update(msg)
+	m.inputs[index] = updated
+	if startsGroup && updated.Value() != before.value {
+		history := &m.histories[index]
+		history.undo = pushEditorSnapshot(history.undo, before)
+		history.redo = nil
+		history.grouped = true
+	}
+	if trackHistory {
+		if !isMutation {
+			m.endHistoryGroup(index)
+		} else {
+			m.ensureDirtyState()
+			m.dirty[index] = true
+		}
+	}
+	return cmd
 }
 
 func (m *EditorModel) handlePresetShortcut(msg tea.KeyPressMsg) ([]tea.Cmd, bool) {
@@ -604,9 +737,8 @@ func (m *EditorModel) handlePresetShortcut(msg tea.KeyPressMsg) ([]tea.Cmd, bool
 		}
 
 		if pending != nil {
-			if m.focus == focusEditor {
-				updated, cmd := m.inputs[m.editorIndex].Update(*pending)
-				m.inputs[m.editorIndex] = updated
+			if m.focus == focusEditor && m.editorIndex >= 0 && m.editorIndex < len(m.inputs) {
+				cmd := m.updateEditorInput(m.editorIndex, *pending, true)
 				cmds = append(cmds, cmd)
 			}
 		}
@@ -657,6 +789,27 @@ func (m *EditorModel) runPresetAction(action string) ([]tea.Cmd, bool) {
 		}
 	case action == "save":
 		return []tea.Cmd{m.beginSave()}, true
+	case action == "undo":
+		m.undoEditor()
+		return nil, true
+	case action == "redo":
+		m.redoEditor()
+		return nil, true
+	case action == "copy":
+		if cmd := m.copySelection(); cmd != nil {
+			return []tea.Cmd{cmd}, true
+		}
+		return nil, true
+	case action == "cut":
+		if cmd := m.cutSelection(); cmd != nil {
+			return []tea.Cmd{cmd}, true
+		}
+		return nil, true
+	case action == "paste":
+		if cmd := m.pasteFromClipboard(); cmd != nil {
+			return []tea.Cmd{cmd}, true
+		}
+		return nil, true
 	case action == "quit":
 		return []tea.Cmd{func() tea.Msg { return quitEditorMsg{} }}, true
 	case action == "files":
@@ -734,6 +887,11 @@ func (m EditorModel) View() tea.View {
 		m.keymap.save,
 		m.keymap.quit,
 		m.keymap.files,
+		m.keymap.undo,
+		m.keymap.redo,
+		m.keymap.copy,
+		m.keymap.cut,
+		m.keymap.paste,
 	}
 	if m.shortcutPreset == "sublime" || m.shortcutPreset == "vscode" {
 		bindings = append(bindings, m.keymap.focus)

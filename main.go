@@ -108,6 +108,9 @@ func (m model) OpenSelectedPreset() (tea.Model, tea.Cmd) {
 	} else {
 		m.editor.inputs[0].SetValue(preset.title + "\n\n" + preset.description)
 	}
+	for i := range m.editor.inputs {
+		m.editor.clearHistory(i)
+	}
 	m.showList = false
 	m.editorOpen = true
 	return m, m.editor.Init()
