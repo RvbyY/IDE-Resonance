@@ -622,10 +622,7 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.caches[msg.index] = msg.cache
 		m.inputs[msg.index].SetValue(msg.content)
 		m.clearHistory(msg.index)
-		m.inputs[msg.index].SetHighlighter(nil)
-		if strings.EqualFold(filepath.Ext(msg.filename), ".go") {
-			m.inputs[msg.index].SetHighlighter(goHighlighter)
-		}
+		m.inputs[msg.index].SetHighlighter(syntaxHighlighter(msg.filename))
 		m.storefilenames[msg.index] = msg.filename
 		m.ensureDirtyState()
 		m.dirty[msg.index] = false
@@ -936,10 +933,7 @@ func (m EditorModel) statusBar() string {
 
 	input := m.inputs[m.editorIndex]
 	filename := m.editorTabTitle(m.editorIndex)
-	language := "TEXT"
-	if strings.EqualFold(filepath.Ext(filename), ".go") {
-		language = "GO"
-	}
+	language := sourceLanguage(filename)
 	dirty := m.editorIndex < len(m.dirty) && m.dirty[m.editorIndex]
 	modified := ""
 	if dirty {
