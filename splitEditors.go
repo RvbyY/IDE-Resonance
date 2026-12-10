@@ -20,6 +20,7 @@ const (
 	helpHeight         = 5
 	editorChromeHeight = 8
 	filePaneWidth      = 25
+	fileListStartRow   = 3
 )
 
 type filesSavedMsg struct {
@@ -153,6 +154,7 @@ type EditorModel struct {
 	saving          bool
 	status          string
 	files           []string
+	currentDir      string
 	fileIndex       int
 	showFiles       bool
 	caches          []cacheEntry
@@ -164,14 +166,22 @@ type EditorModel struct {
 }
 
 func newModel() EditorModel {
-	files, err := listFiles(".")
+	currentDir, err := filepath.Abs(".")
+	status := ""
+	if err != nil {
+		currentDir = "."
+		status = fmt.Sprintf("Cannot resolve working directory: %v", err)
+	}
+	files, err := listFiles(currentDir)
 	if err != nil {
 		files = nil
+		status = fmt.Sprintf("Cannot list directory %q: %v", currentDir, err)
 	}
 
 	m := EditorModel{
 		caches:         make([]cacheEntry, initialInputs),
 		files:          files,
+		currentDir:     currentDir,
 		fileIndex:      0,
 		focus:          focusFiles,
 		editorIndex:    0,
@@ -180,6 +190,7 @@ func newModel() EditorModel {
 		storefilenames: []string{""},
 		dirty:          make([]bool, initialInputs),
 		help:           help.New(),
+		status:         status,
 		keymap: keymap{
 			next: key.NewBinding(
 				key.WithKeys("ctrl+right"),
@@ -625,6 +636,8 @@ func (m EditorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.width = msg.Width
 		m.sizeInputs()
+	case tea.MouseClickMsg:
+		return m.handleFileClick(msg)
 	case tea.KeyPressMsg:
 		switch m.focus {
 		case focusFiles:
@@ -912,6 +925,7 @@ func (m EditorModel) View() tea.View {
 	content = renderCanvas(content, m.width, m.height)
 	v := tea.NewView(content)
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
@@ -1090,12 +1104,52 @@ func (m EditorModel) fileListToEditor() (tea.Model, tea.Cmd) {
 }
 
 func (m EditorModel) selectFile() (tea.Model, tea.Cmd) {
-	if len(m.files) == 0 {
+	if m.fileIndex < 0 || m.fileIndex >= len(m.files) {
 		return m, nil
 	}
 
-	filename := m.files[m.fileIndex]
+	entry := m.files[m.fileIndex]
+	path := entryPath(m.currentDir, entry)
+	if isDirectoryEntry(entry) {
+		return m.openDirectory(path)
+	}
+
 	m.focus = focusEditor
 	m.inputs[m.editorIndex].Focus()
-	return m, openFileAtCmd(filename, m.editorIndex)
+	return m, openFileAtCmd(path, m.editorIndex)
+}
+
+func (m EditorModel) openDirectory(path string) (tea.Model, tea.Cmd) {
+	files, err := listFiles(path)
+	if err != nil {
+		m.status = fmt.Sprintf("Cannot list directory %q: %v", path, err)
+		return m, nil
+	}
+	m.currentDir = filepath.Clean(path)
+	m.files = files
+	m.fileIndex = 0
+	m.fileOffset = 0
+	m.focus = focusFiles
+	m.status = ""
+	return m, nil
+}
+
+func (m EditorModel) handleFileClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
+	if !m.showFiles || msg.Button != tea.MouseLeft || msg.X < 0 || msg.Y < 0 {
+		return m, nil
+	}
+	filePane, _ := m.ViewFilesTab()
+	if msg.X >= lipgloss.Width(filePane) {
+		return m, nil
+	}
+	index := m.fileOffset + int(msg.Y) - fileListStartRow
+	if index < m.fileOffset || index >= min(m.fileOffset+m.visibleFileRows(), len(m.files)) {
+		return m, nil
+	}
+	m.fileIndex = index
+	m.focus = focusFiles
+	if isDirectoryEntry(m.files[index]) {
+		return m.selectFile()
+	}
+	return m, nil
 }
